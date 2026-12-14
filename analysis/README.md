@@ -10,7 +10,12 @@ Set `OMP_NUM_THREADS=1` when running several in parallel (BLAS oversubscription 
 | `oracle_gap.py`, `run_oracle.sh` | Oracle quality: how far Robust PRC is from a stronger oracle (direction search with exact threshold sweep) at the same group weights, and what that does to Algorithm 1. | `results/oracle_gap.jsonl` |
 | `score_rules_exact.py`, `test_score_rules_exact.py` | Exact results with no heuristic oracle, for cutoffs on a menu of fixed scores (Theorem "Oracle-Free Learning of Score-Based Rules" in the journal draft). Computes the exact optimal lottery (LP), the exact best single rule, the minimax algorithm with the exact oracle, and the naive baseline in the same class; for the single-score class also the Section 5 bound (modulus form) and a simulation of the bunching estimator of the budgets. `test_score_rules_exact.py` is a brute-force self-test on random instances. | `results/score_rules/*.jsonl` (8 splits, tau = 0..6, T = 1000) |
 | `robust_prc_train_test.py` | Training and test error of the minimax algorithm with the Robust PRC heuristic on the same splits, so that the heuristic can be compared with the exact optimum over the score menu (a subset of the linear classifiers, hence a certified bound on the heuristic's optimization gap). | `results/score_rules/heuristic/*.jsonl` (8 splits, tau = 1..6, T = 1000) |
-| `summarize_score_rules.py` | Prints the LaTeX rows of the exact-benchmark table and every number quoted in the "Exact Benchmarks" subsection, and draws its figure. | stdout, figure PNG |
+| `summarize_score_rules.py` | Prints the LaTeX rows of the exact-benchmark table and every number quoted in the "Exact Benchmarks" subsection, and draws its figure. With a third argument it takes the heuristic runs from the full rerun (below) instead of `results/score_rules/heuristic/`. | stdout, figure PNG |
+| `full_rerun.py`, `run_full_rerun.sh` | The paper's main experiments, rerun with the corrected scoring: the non-strategic, naive strategic and strategic-aware learners on every budget profile and budget level, the accuracy-versus-fairness runs, and the capped-regulator runs with the heuristic. 8 splits, T = 3000. Jobs resume, so the launcher can be restarted. | `results/full_rerun/{base,ours,pareto,capped}/*.jsonl` |
+| `plot_full_rerun.py` | Every figure of the experiments section (same file names as in the paper), the deployment table, and the numbers quoted in the text. | figures, stdout |
+| `capped_exact.py`, `summarize_capped.py` | The capped regulator (weights restricted to share_g / alpha) solved exactly as a linear program over the score menu, for alpha from the minimax objective to the overall error; table rows and paired comparisons. | `results/capped_exact/*.jsonl` |
+| `summarize_capped_heuristic.py` | The same quantities for the capped runs of the minimax algorithm with the Robust PRC heuristic. | stdout |
+| `separable_poly.py`, `test_separable_poly.py` | Exact algorithms for separable costs that are polynomial in the sample size and in the number of groups: the minimax objective by a monotone search and the constrained objective by one minimum cut. The test compares them with brute force over all classifiers and with the grid enumeration on random instances. | stdout |
 
 Settings: Robust PRC with shift grid step 0.1 on [0, max_g tau_g], test_size 0.3, eta_t = t^(-1/2).
 `deployed_guarantee.py` uses T = 3000 and 3 seeds; the other two use T = 1000 / 500 and one seed, so treat them as indicative.
@@ -25,7 +30,24 @@ python analysis/robust_prc_train_test.py Heart 0.5,1 1,2,3,4,5,6 8 1000 analysis
 python analysis/summarize_score_rules.py analysis/results/score_rules figure.png
 ```
 
-Profiles run: Heart (1,1), (1,0), (1,0.5), (0.5,1); Credit (1,1,1,1), (1,1,0,0), (1,0.5,0,0), (1,1,0.1,0.1);
-COMPAS (1,1,1,1), (0,1,0.75,0), (0.25,1,1,0.25), (1,1,0,0); Communities (1,1,1,1). Both scripts append to the output
-file, so delete it before rerunning a profile. In these scripts "Algorithm 1" means the minimax algorithm for
-objective I, which is Algorithm 2 in the journal draft.
+Profiles run: Heart (1,1), (1,0), (1,0.5), (0.5,1); Credit (1,1,1,1), (1,1,0,0), (1,0.5,0,0), (0.25,0.5,1,1),
+(1,1,0.1,0.1); COMPAS (1,1,1,1), (0,1,0.75,0), (0.25,1,1,0.25), (1,0.5,0.5,1), (1,1,0,0); Communities (1,1,1,1).
+Both scripts append to the output file, so delete it before rerunning a profile. In these scripts "Algorithm 1"
+means the minimax algorithm for objective I.
+
+Full rerun, to reproduce (about 13 CPU-hours of training for the three main stages and 1.5 for the capped runs):
+
+```
+bash analysis/run_full_rerun.sh OUTDIR 4 "base ours pareto capped"
+python analysis/plot_full_rerun.py OUTDIR FIGDIR all
+python analysis/summarize_score_rules.py analysis/results/score_rules FIGDIR/ScoreRules_ExactBenchmark.png OUTDIR
+python analysis/summarize_capped.py analysis/results/capped_exact
+python analysis/summarize_capped_heuristic.py OUTDIR
+python analysis/test_separable_poly.py 0 200
+```
+
+`results/full_rerun/` holds the records of the run that the paper's figures use, so the three summary commands
+work with `OUTDIR = analysis/results/full_rerun` without retraining. The per-round files that `full_rerun.py ours`
+writes to `OUTDIR/ours_rounds/` (about 60 MB) are not stored here, except the four that the convergence plots
+need; the deployment statistics computed from them are kept in `results/full_rerun/deploy_stats.json`.
+At budget 0 the three learners coincide.

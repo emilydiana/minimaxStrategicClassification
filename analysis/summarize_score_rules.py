@@ -2,17 +2,29 @@
 Summarizes analysis/score_rules_exact.py output for the paper: prints the LaTeX rows of the
 exact-benchmark table and the headline numbers quoted in the text, and draws the comparison figure.
 
-Usage: python analysis/summarize_score_rules.py RESULTS_DIR [FIGURE.png]
-RESULTS_DIR holds the *.jsonl files written by score_rules_exact.py and, in RESULTS_DIR/heuristic/, the
-*.jsonl files written by robust_prc_train_test.py (Algorithm 1 with the Robust PRC heuristic, same splits).
+Usage: python analysis/summarize_score_rules.py RESULTS_DIR [FIGURE.png] [FULL_RERUN_DIR]
+RESULTS_DIR holds the *.jsonl files written by score_rules_exact.py. The runs of Algorithm 1 with the Robust PRC
+heuristic on the same splits are read from FULL_RERUN_DIR/ours/ (written by full_rerun.py) when that folder
+is given, and otherwise from RESULTS_DIR/heuristic/ (written by robust_prc_train_test.py).
 """
 import sys, os, json, glob, collections
 import numpy as np
 
 res_dir = sys.argv[1]
-fig_path = sys.argv[2] if len(sys.argv) > 2 else None
+fig_path = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] != '-' else None
+full_dir = sys.argv[3] if len(sys.argv) > 3 else None
 rows = [json.loads(l) for f in sorted(glob.glob(os.path.join(res_dir, '*.jsonl'))) for l in open(f)]
-heur = [json.loads(l) for f in sorted(glob.glob(os.path.join(res_dir, 'heuristic', '*.jsonl'))) for l in open(f)]
+if full_dir:
+    exact_taus = {r['tau'] for r in rows}
+    heur = []
+    for f in sorted(glob.glob(os.path.join(full_dir, 'ours', '*.jsonl'))):
+        for l in open(f):
+            r = json.loads(l)
+            if r['learner'] == 'ours' and r['tau'] in exact_taus:
+                heur.append(dict(dataset=r['dataset'], fracs=r['fracs'], tau=r['tau'], seed=r['seed'], T=r['T'],
+                                 ours_train=max(r['tr_group_err']), ours_test=max(r['te_group_err'])))
+else:
+    heur = [json.loads(l) for f in sorted(glob.glob(os.path.join(res_dir, 'heuristic', '*.jsonl'))) for l in open(f)]
 
 A = collections.defaultdict(dict)       # (dataset, fracs, class, tau) -> seed -> record
 for r in rows:
@@ -60,18 +72,36 @@ for tau in range(1, 7):
     te = [mean(menu[k], 'naive_rand_test') - mean(menu[k], 'opt_rand_test') for k in ks]
     print('%% unequal budgets, tau=%d: naive minus optimum, train mean %.3f [%.3f, %.3f]; test mean %.3f [%.3f, %.3f]; optimum better on test in %d/%d profiles'
           % (tau, np.mean(tr), min(tr), max(tr), np.mean(te), min(te), max(te), sum(t > 0 for t in te), len(te)))
+n_uneq = sum(1 for k in menu if unequal(k))
+behind = [(k, mean(menu[k], 'naive_rand_test') - mean(menu[k], 'opt_rand_test'),
+           mean(menu[k], 'naive_rand_train') - mean(menu[k], 'opt_rand_train')) for k in sorted(menu) if unequal(k)]
+behind = [b for b in behind if b[1] < 0]
+print('%% unequal budgets: naive ahead on test in %d of %d combinations of profile and budget:' % (len(behind), n_uneq))
+for k, te, tr in behind:
+    print('%%     %s %s tau=%g: test %.3f, train %.3f' % (k[0], fmt_profile(k[1]), k[3], te, tr))
+print('% ratio of naive to optimal lottery (test) at tau=6: ' + '; '.join(
+    '%s %s %.2f' % (k[0], fmt_profile(k[1]), mean(menu[k], 'naive_rand_test') / mean(menu[k], 'opt_rand_test'))
+    for k in sorted(menu) if unequal(k) and k[3] == 6))
 ex = [r['alg1_train'] - r['opt_rand_train'] for k in menu for r in menu[k].values()]
-print('%% Algorithm 1 (exact oracle, T=%d) minus LP value on train: mean %.4f, max %.4f' % (rows[0]['T'], np.mean(ex), max(ex)))
+ext = [abs(r['alg1_test'] - r['opt_rand_test']) for k in menu for r in menu[k].values()]
+print('%% Algorithm 1 (exact oracle, T=%d) minus LP value on train: mean %.4f, max %.4f; |test difference| mean %.4f'
+      % (rows[0]['T'], np.mean(ex), max(ex), np.mean(ext)))
 pd = [(r['opt_det_train'] - r['opt_rand_train'], r['opt_det_train'] / r['opt_rand_train'], r['opt_rand_support'], r['G'],
        r['opt_det_test'] - r['opt_rand_test']) for k in menu for r in menu[k].values()]
-print('%% price of derandomization on train: mean %.3f, max %.3f, max ratio %.2f; on test: mean %.3f; lottery support counts %s (never above G: %s)'
+print('%% price of derandomization on train: mean %.3f, max %.3f, max ratio %.2f; on test: mean %.3f, single rule better in %.0f%% of %d instances; '
+      'lottery support counts %s (never above G: %s)'
       % (np.mean([x[0] for x in pd]), max(x[0] for x in pd), max(x[1] for x in pd), np.mean([x[4] for x in pd]),
+         100 * np.mean([x[4] < -1e-12 for x in pd]), len(pd),
          dict(sorted(collections.Counter(x[2] for x in pd).items())), all(x[2] <= x[3] for x in pd)))
+big = max((r for k in menu for r in menu[k].values()), key=lambda r: r['opt_det_train'] - r['opt_rand_train'])
+print('%% largest price of derandomization: %s %s tau=%g' % (big['dataset'], big['fracs'], big['tau']))
 # Robust PRC (searches all linear classifiers, heuristically) versus the exact optimum over the score menu.
 # The menu is a subset of the linear classifiers, so a positive training difference certifies that the
 # heuristic is at least that far from the optimum over linear classifiers on that training sample.
 cmp_rows = []
 for (ds, p, tau), h in sorted(H.items()):
+    if tau < 1:
+        continue                        # at tau = 0 nobody can move and the problem is not strategic
     a = A[(ds, p, 'menu', tau)]; seeds = sorted(h)
     assert seeds == sorted(a)
     cmp_rows.append((ds, p, tau, mean(h, 'ours_train') - mean(a, 'opt_rand_train'), mean(h, 'ours_test') - mean(a, 'opt_rand_test'),
@@ -79,15 +109,23 @@ for (ds, p, tau), h in sorted(H.items()):
 for label, sel in [('all', lambda r: True)] + [(ds, (lambda r, ds=ds: r[0] == ds)) for ds in DATASETS]:
     R = [r for r in cmp_rows if sel(r)]
     tr, te = np.array([r[3] for r in R]), np.array([r[4] for r in R])
-    print('%% Robust PRC minus exact optimum over the menu (%s, %d settings x %d splits): train mean %.3f [%.3f, %.3f], PRC higher in %.0f%% of runs; '
+    print('%% Robust PRC (T=%s) minus exact optimum over the menu (%s, tau >= 1, %d settings x %d splits): train mean %.3f [%.3f, %.3f], PRC higher in %.0f%% of runs; '
           'test mean %.3f [%.3f, %.3f], mean abs %.3f, PRC higher in %.0f%% of settings'
-          % (label, len(R), len(next(iter(H.values()))), tr.mean(), tr.min(), tr.max(), 100 * np.mean([r[5] for r in R]),
-             te.mean(), te.min(), te.max(), np.abs(te).mean(), 100 * (te > 0).mean()))
+          % (sorted({r.get('T') for r in heur}), label, len(R), len(next(iter(H.values()))), tr.mean(), tr.min(), tr.max(),
+             100 * np.mean([r[5] for r in R]), te.mean(), te.min(), te.max(), np.abs(te).mean(), 100 * (te > 0).mean()))
+worst = max(cmp_rows, key=lambda r: r[3])
+print('%% largest training difference: %s %s tau=%g: %.3f' % (worst[0], worst[1], worst[2], worst[3]))
 S = [r for k in single if unequal(k) for r in single[k].values()]
 ratio = np.array([r['naive_gap_train'] / (2 * r['M']) for r in S])
 print('%% Section 5 bound (single score): %d runs, violations %d, realized gap / bound: median %.2f, max %.2f; OPT < V0 in %d runs'
       % (len(S), int((ratio > 1 + 1e-12).sum()), np.median(ratio), ratio.max(), sum(r['opt_det_train'] < r['v0_det'] - 1e-12 for r in S)))
-for lo, hi in ((1, 2), (3, 5), (6, 6)):
+from scipy.stats import spearmanr
+cfg = sorted({k for k in single if unequal(k)})
+cm = [np.mean([r['M'] for r in single[k].values()]) for k in cfg]
+cg = [np.mean([r['naive_gap_train'] for r in single[k].values()]) for k in cfg]
+print('%% Section 5 bound: median M %.2f; Spearman correlation of M and the realized gap: %.2f over %d configurations, %.2f over runs'
+      % (np.median([r['M'] for r in S]), spearmanr(cm, cg)[0], len(cfg), spearmanr([r['M'] for r in S], [r['naive_gap_train'] for r in S])[0]))
+for lo, hi in ((1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (1, 5), (1, 2), (3, 5), (6, 6)):
     T = [r for r in S if lo <= r['tau'] <= hi]
     err = np.array([np.max(np.abs(np.array(r['tau_hat']) - np.array(r['tau_true']))) for r in T])
     dte = np.array([r['bunch_test'] - r['opt_det_test'] for r in T])
@@ -111,8 +149,7 @@ if fig_path:
     taus = [float(t) for t in range(7)]
     handles = []
     for ax, (ds, p) in zip(axes, PANELS):
-        # at tau = 0 nobody can move, so the strategic and non-strategic runs of the heuristic coincide; the
-        # heuristic runs start at tau = 1
+        # budgets for which heuristic runs exist (robust_prc_train_test.py starts at tau = 1, the full rerun at 0)
         ht = [t for t in taus if (ds, p, t) in H]
         hv = np.array([[r['ours_test'] for r in H[(ds, p, t)].values()] for t in ht])
         hmu, hhalf = hv.mean(1), 1.96 * hv.std(1, ddof=1) / np.sqrt(hv.shape[1])
