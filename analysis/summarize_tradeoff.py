@@ -122,6 +122,7 @@ def check_algorithm():
     print('%      violation: max group error of the output minus the bound; distance: overall error of the output minus')
     print('%      the smallest overall error of any lottery with the same max group error (both in points)')
     allv, alld, v3, d3, n3 = [], [], [], [], 0
+    rep = collections.Counter()
     for setting in sorted(EX):
         v, d, dev, ndev, ties, npos, rounds = [], [], [], 0, 0, 0, None
         for s, r in sorted(EX[setting].items()):
@@ -141,11 +142,31 @@ def check_algorithm():
         line = '%% %-11s %-14s tau=%-3g T=%d: violation mean %.2f max %.2f | distance mean %.2f max %.2f' % (
             setting + (rounds, np.mean(np.maximum(v, 0)), np.max(v), np.mean(d), np.max(d)))
         if dev:
+            rep['runs'] += npos; rep['differ'] += ndev; rep['ties'] += ties; rep['settings'] += 1
             line += ' | repository learner vs reference: %d of %d runs differ by more than 1e-6 (largest %.4f; %d of them with the same overall error to 0.05 points)' % (
                 ndev, npos, max(dev), ties)
         print(line)
     print('%% all settings: violation mean %.2f max %.2f | distance mean %.2f max %.2f (%d runs)' % (
         np.mean(np.maximum(allv, 0)), np.max(allv), np.mean(alld), np.max(alld), len(allv)))
+    # the dual variables are not capped in the code; compare their largest sum with the cap B = 4 / eps of the
+    # algorithm's statement, where eps solves T = ((4 / eps) (8 / eps^2 + G))^2 for the number of rounds used
+    def cap(T, G):
+        lo, hi = 1e-3, 10.0
+        for _ in range(200):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if ((4 / mid) * (8 / mid ** 2 + G)) ** 2 > T else (lo, mid)
+        return 4 / hi
+    peaks = collections.defaultdict(list)
+    for setting in EX:
+        for r in EX[setting].values():
+            peaks[(len(r['sizes_train']), r['T'])] += list(np.atleast_1d(r['algorithm']['peak_dual']))
+    for (G, T), v in sorted(peaks.items()):
+        print('%% dual variables, G = %d, T = %d: largest sum over rounds and runs %.2f (median over runs %.2f); '
+              'the cap that corresponds to T rounds is B = %.2f' % (G, T, np.max(v), np.median(v), cap(T, G)))
+    if rep['runs']:
+        print('%% repository learner with the exact oracle against the reference implementation: %d settings, %d runs; '
+              '%d differ by more than 1e-6 in a group error, %d of these with the same overall error to 0.05 points'
+              % (rep['settings'], rep['runs'], rep['differ'], rep['ties']))
     if v3:
         print('%% the %d profiles at tau = 3: violation mean %.2f max %.2f | distance mean %.2f max %.2f (%d runs); '
               'violation above 1 point in %.1f%% of the runs, distance above 0.5 points in %.1f%%' % (
@@ -157,12 +178,30 @@ def check_algorithm():
 def ranges():
     print('\n% ---- exact curve for score-based rules: its two ends (max group error, overall error), averages over splits')
     print('% setting | training: fair end -> accurate end (range in points) | held-out: fair end -> accurate end')
+    at3 = []
     for setting in sorted(EX):
         tr, te = exact_curve(setting, 'ours', 'tr'), exact_curve(setting, 'ours', 'te')
         a, b = tr[:, 0].mean(0), tr[:, -1].mean(0); c, d = te[:, 0].mean(0), te[:, -1].mean(0)
         print('%% %-11s %-14s tau=%-3g  (%.3f, %.3f) -> (%.3f, %.3f)  [%.1f x %.1f]  |  (%.3f, %.3f) -> (%.3f, %.3f)  [%+.1f x %+.1f]  %d splits' % (
             setting + (a[0], a[1], b[0], b[1], 100 * (b[0] - a[0]), 100 * (a[1] - b[1]), c[0], c[1], d[0], d[1],
                        100 * (d[0] - c[0]), 100 * (c[1] - d[1]), len(tr))))
+        if setting[2] == 3.0:
+            at3.append((100 * (b[0] - a[0]), '%s (%s)' % setting[:2]))
+    eq = []
+    for setting in sorted(EX):
+        if len(set(setting[1].split(','))) == 1:
+            eq.append(float(np.abs(exact_curve(setting, 'ours', 'tr') - exact_curve(setting, 'naive', 'tr')).max()))
+    if eq:
+        print('%% equal budgets (%d settings): largest difference between the exact curves of our method and of the naive '
+              'baseline, over positions and splits: %.1e' % (len(eq), max(eq)))
+    if at3:
+        at3.sort()
+        print('% profiles at tau = 3 by the range of the max group error on the training sample, in points:')
+        print('%    ' + '; '.join('%s %.1f' % (name, v) for v, name in at3))
+        cuts = [(-np.inf, 1.5), (1.5, 10.0), (10.0, np.inf)]
+        print('%    ' + ', '.join('%d with a range %s' % (sum(lo <= v < hi for v, _ in at3),
+              ('below %.1f' % hi) if lo == -np.inf else ('of %.1f or more' % lo) if hi == np.inf else ('from %.1f to %.1f' % (lo, hi)))
+              for lo, hi in cuts))
 
 
 # ---------------------------------------------------------------- 4. the curves of the figure
@@ -188,6 +227,10 @@ def describe(setting):
             ours_there = np.array([at_level(o[i], lvl[i]) for i in range(len(o))])
             print('%%    naive, unconstrained: max group %s overall %s; our curve at that max group error: overall %s; naive minus ours %s' % (
                 ms(lvl), ms(nv[:, -1, 1]), ms(ours_there), ms(nv[:, -1, 1] - ours_there)))
+            print('%%    unconstrained models, naive minus ours: max group %s, overall %s' % (
+                ms(nv[:, -1, 0] - o[:, -1, 0]), ms(nv[:, -1, 1] - o[:, -1, 1])))
+            print('%%    naive unconstrained minus ours at the tightest bound: max group %s, overall %s' % (
+                ms(nv[:, -1, 0] - o[:, 0, 0]), ms(nv[:, -1, 1] - o[:, 0, 1])))
             best = nv[:, :, 0].min(1)
             print('%%    lowest max group error on the naive curve %s; on ours %s; naive minus ours %s' % (
                 ms(best), ms(o[:, :, 0].min(1)), ms(best - o[:, :, 0].min(1))))
@@ -196,6 +239,38 @@ def describe(setting):
                 print('%%    ours, minimax solution without a bound: max group %s overall %s; first bound minus it: max group %s overall %s' % (
                     ms(mm[:, 0]), ms(mm[:, 1]), ms(o[:, 0, 0] - mm[:, 0]), ms(o[:, 0, 1] - mm[:, 1])))
     if setting in HE:
+        # vertical distance between the heuristic's curve and the exact curve of the score-based class, on the
+        # training sample, at the heuristic's own max group errors (inside the range of the exact curve)
+        e, h = exact_curve(setting, 'ours', 'tr'), heuristic_curve(setting, 'ours', 'tr')
+        gaps = [[100 * (h[i, k, 1] - at_level(e[i], h[i, k, 0])) for k in range(h.shape[1])
+                 if e[i, :, 0].min() <= h[i, k, 0] <= e[i, :, 0].max()] for i in range(len(h))]
+        flat = [g for row in gaps for g in row]
+        if flat:
+            print('%% -- heuristic above the exact curve on the training sample, in points of overall error at the same max group error: '
+                  'mean %.1f, smallest %.1f, largest %.1f (%d points of %d inside the exact range)' % (
+                      np.mean(flat), np.min(flat), np.max(flat), len(flat), h.shape[0] * h.shape[1]))
+    recs = [EX[setting][s] for s in sorted(EX[setting])]
+    fmt = lambda v: '(' + ', '.join('%.3f' % x for x in v) + ')'
+    print('%% -- groups: shares of the training sample %s; training sizes %s; held-out sizes %s' % (
+        fmt(np.mean([np.array(r['sizes_train'], float) / np.sum(r['sizes_train']) for r in recs], 0)),
+        [int(x) for x in recs[0]['sizes_train']], [int(x) for x in recs[0]['sizes_test']]))
+    print('%%    exact, training, group errors at the fair end %s; at the accurate end %s' % (
+        fmt(np.mean([np.array(r['ours']['tr_group'])[0] for r in recs], 0)),
+        fmt(np.mean([np.array(r['ours']['tr_group'])[-1] for r in recs], 0))))
+    if setting in HE:
+        for ln in ('ours', 'naive'):
+            distinct, binding, total = [], 0, 0
+            for s in sorted(HE[setting]):
+                D = HE[setting][s]
+                nb = D[(ln, -1)]['n_bounds']
+                pts = [D[(ln, i)] for i in range(nb + 1) if (ln, i) in D]
+                distinct.append(len({(round(r['tr_max'], 6), round(r['tr_pop'], 6)) for r in pts}))
+                binding += sum(D[(ln, i)]['rounds'] > 3 for i in range(nb) if (ln, i) in D); total += nb
+            print('%%    heuristic, %-5s: bounds with a nonzero dual variable %d of %d; distinct models among the %d positions, per split: %s (mean %.1f)' % (
+                ln, binding, total, nb + 1, sorted(distinct), np.mean(distinct)))
+        nb = HE[setting][sorted(HE[setting])[0]][('ours', -1)]['n_bounds']
+        worst = [int(np.argmax(HE[setting][s][('ours', nb)]['tr_group_err'])) + 1 for s in sorted(HE[setting])]
+        print('%%    heuristic, ours, no bound: group with the largest training error, per split: %s' % worst)
         n = [HE[setting][s][('ours', -1)]['n_bounds'] for s in sorted(HE[setting])]
         empty = {ln: sum((ln, 0) not in HE[setting][s] for s in HE[setting]) for ln in ('ours', 'naive')}
         lo = [HE[setting][s][('ours', -1)]['believed_max'] for s in sorted(HE[setting])]

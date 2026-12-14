@@ -11,8 +11,11 @@ Set `OMP_NUM_THREADS=1` when running several in parallel (BLAS oversubscription 
 | `score_rules_exact.py`, `test_score_rules_exact.py` | Exact results with no heuristic oracle, for cutoffs on a menu of fixed scores (Theorem "Oracle-Free Learning of Score-Based Rules" in the journal draft). Computes the exact optimal lottery (LP), the exact best single rule, the minimax algorithm with the exact oracle, and the naive baseline in the same class; for the single-score class also the Section 5 bound (modulus form) and a simulation of the bunching estimator of the budgets. `test_score_rules_exact.py` is a brute-force self-test on random instances. | `results/score_rules/*.jsonl` (8 splits, tau = 0..6, T = 1000) |
 | `robust_prc_train_test.py` | Training and test error of the minimax algorithm with the Robust PRC heuristic on the same splits, so that the heuristic can be compared with the exact optimum over the score menu (a subset of the linear classifiers, hence a certified bound on the heuristic's optimization gap). | `results/score_rules/heuristic/*.jsonl` (8 splits, tau = 1..6, T = 1000) |
 | `summarize_score_rules.py` | Prints the LaTeX rows of the exact-benchmark table and every number quoted in the "Exact Benchmarks" subsection, and draws its figure. With a third argument it takes the heuristic runs from the full rerun (below) instead of `results/score_rules/heuristic/`. | stdout, figure PNG |
-| `full_rerun.py`, `run_full_rerun.sh` | The paper's main experiments, rerun with the corrected scoring: the non-strategic, naive strategic and strategic-aware learners on every budget profile and budget level, the accuracy-versus-fairness runs, and the capped-regulator runs with the heuristic. 8 splits, T = 3000. Jobs resume, so the launcher can be restarted. | `results/full_rerun/{base,ours,pareto,capped}/*.jsonl` |
-| `plot_full_rerun.py` | Every figure of the experiments section (same file names as in the paper), the deployment table, and the numbers quoted in the text. | figures, stdout |
+| `full_rerun.py`, `run_full_rerun.sh` | The paper's main experiments, rerun with the corrected scoring: the non-strategic, naive strategic and strategic-aware learners on every budget profile and budget level, the accuracy-versus-fairness runs, and the capped-regulator runs with the heuristic. 8 splits, T = 3000. Jobs resume, so the launcher can be restarted. | `results/full_rerun/{base,ours,pareto,capped,tradeoff}/*.jsonl` |
+| `plot_full_rerun.py` | The figures of the experiments section (same file names as in the paper), the deployment table, and the numbers quoted in the text. The accuracy-versus-fairness figure is drawn by `summarize_tradeoff.py` (below); this script still draws the earlier panels from the `pareto` stage. | figures, stdout |
+| `full_rerun.py tradeoff` (stage `tradeoff` of `run_full_rerun.sh`) | Accuracy versus fairness with the constrained algorithm and the Robust PRC heuristic, with the bounds placed where they can bind: ten bounds between the minimax value and the largest group error of the unconstrained solution, plus the unconstrained solution, for the strategic-aware learner and for the two baselines (whose bounds refer to the errors without manipulation). The earlier `pareto` stage spreads 20 bounds up to 0.5; about nine in ten of them are above the largest group error of the unconstrained solution, so they never bind. | `results/full_rerun/tradeoff/*.jsonl` |
+| `tradeoff_exact.py`, `test_tradeoff_exact.py` | The exact tradeoff curve over the score menu (one linear program per bound), the two baselines in the same class, and the constrained algorithm with the exact oracle compared with the linear program. With `check`, the repository's learner (`do_learning` with `relaxed=True`) is also run with the exact oracle in place of the heuristic, which tests the code path of the experiments. The self-test compares the linear program with brute force, checks the shape of the curve, and compares the error matrix with the repository's scoring. | `results/full_rerun/tradeoff_exact/*.jsonl` |
+| `summarize_tradeoff.py` | Every number quoted in the accuracy-versus-fairness subsection, and its figure (exact curves and heuristic runs, training and held-out). | stdout, figure PNG |
 | `capped_exact.py`, `summarize_capped.py` | The capped regulator (weights restricted to share_g / alpha) solved exactly as a linear program over the score menu, for alpha from the minimax objective to the overall error; table rows and paired comparisons. | `results/capped_exact/*.jsonl` |
 | `summarize_capped_heuristic.py` | The same quantities for the capped runs of the minimax algorithm with the Robust PRC heuristic. | stdout |
 | `separable_poly.py`, `test_separable_poly.py` | Exact algorithms for separable costs that are polynomial in the sample size and in the number of groups: the minimax objective by a monotone search and the constrained objective by one minimum cut. The test compares them with brute force over all classifiers and with the grid enumeration on random instances. | stdout |
@@ -57,6 +60,24 @@ work with `OUTDIR = analysis/results/full_rerun` without retraining. The per-rou
 writes to `OUTDIR/ours_rounds/` (about 60 MB) are not stored here, except the four that the convergence plots
 need; the deployment statistics computed from them are kept in `results/full_rerun/deploy_stats.json`.
 At budget 0 the three learners coincide.
+
+Accuracy versus fairness, to reproduce (about 15 minutes for the exact curves and 3 CPU-hours for the heuristic runs):
+
+```
+python analysis/test_tradeoff_exact.py
+python analysis/tradeoff_exact.py COMPAS 1,0.5,0.5,1 3 8 OUTDIR/tradeoff_exact/COMPAS_1,0.5,0.5,1_3.jsonl 3000 check
+bash analysis/run_full_rerun.sh OUTDIR 4 "tradeoff"
+python analysis/summarize_tradeoff.py OUTDIR FIGDIR/Tradeoff_Curves.png
+```
+
+The exact script was run for the fifteen profiles listed above at tau = 3 and for three of the earlier settings
+(Heart (0.5,1) and COMPAS (0.25,1,1,0.25) at tau = 0.5, Communities at tau = 1), with `check` for the four settings
+of the figure and for COMPAS (0.25,1,1,0.25) at tau = 3. It appends to its output file, so delete the file before
+rerunning a setting. The `tradeoff` stage runs the four settings of the figure. `summarize_tradeoff.py` also reads
+`OUTDIR/pareto/` to count how many of the earlier bounds never bind, and works with
+`OUTDIR = analysis/results/full_rerun` without retraining. The code does not cap the dual variables and takes the
+dual step at the bound itself; with the exact oracle their sum stays below the cap that the algorithm's statement
+prescribes for 3000 rounds, so the cap would not have been active (the summary prints both numbers).
 
 Case studies, to reproduce (about 10 minutes for each law school scenario, seconds for the rest):
 
