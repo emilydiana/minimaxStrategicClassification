@@ -1,5 +1,5 @@
 """
-Exact computations for score-based rules (MS revision; OR AE critiques 1 and 3: heuristic oracle).
+Exact computations for score-based rules (journal revision: results that do not rely on the heuristic oracle).
 
 Hypothesis class: thresholds on K fixed score directions, H_K = { 1[w_k . x >= theta] }.
 With l2 costs c_g(x, z) = ||x - z|| / tau_g, an agent (x, g) is accepted by (k, theta) iff its
@@ -9,7 +9,7 @@ threshold problem on reach values and everything below is exact (no heuristic or
   * weighted ERM over H_K (a sweep over the sorted reach values),
   * the best deterministic rule in H_K (enumeration),
   * the best randomized rule in Delta(H_K) (a linear program with G + 1 rows),
-  * Algorithm 1 (the minimax algorithm for objective I; Algorithm 2 in the Management Science draft) run with
+  * Algorithm 1 (the minimax algorithm for objective I; Algorithm 2 in the journal draft) run with
     the exact oracle (to check it reaches the LP value),
   * the naive strategic baseline inside the same class (non-strategic optimum shifted by the mean budget),
   * for the single-score class (K = 1): V_0, OPT, the naive gap, the modulus M of the uniform-correction

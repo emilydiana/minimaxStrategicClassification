@@ -1,5 +1,5 @@
 """
-Deployed-classifier analysis for the MS revision (OR AE critique 2).
+Deployed-classifier analysis for the journal revision.
 
 Runs the "ours" learner (exponential weights over groups + Robust PRC oracle with
 per-round shift grid search), records every round's classifier h_t, and compares:

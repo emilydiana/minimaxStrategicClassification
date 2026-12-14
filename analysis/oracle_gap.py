@@ -1,5 +1,5 @@
 """
-Oracle-quality check for the MS revision (OR AE critique 3: heuristic oracle).
+Oracle-quality check for the journal revision (how good is the heuristic oracle).
 
 Runs Algorithm 1 (exponential weights over groups) twice on the same split:
   (a) with the Robust PRC heuristic used in the paper (PRC fit + shift grid search),
