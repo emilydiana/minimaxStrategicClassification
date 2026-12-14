@@ -17,9 +17,10 @@ Set `OMP_NUM_THREADS=1` when running several in parallel (BLAS oversubscription 
 | `summarize_capped_heuristic.py` | The same quantities for the capped runs of the minimax algorithm with the Robust PRC heuristic. | stdout |
 | `separable_poly.py`, `test_separable_poly.py` | Exact algorithms for separable costs that are polynomial in the sample size and in the number of groups: the minimax objective by a monotone search and the constrained objective by one minimum cut. The test compares them with brute force over all classifiers and with the grid enumeration on random instances. | stdout |
 | `typed_groups.py`, `test_typed_groups.py` | Exact solver for cutoff rules when the groups that set an agent's cost (cost types) differ from the protected groups, which may be any sets of cost types and may overlap. The weighted problem over protected groups is the same problem at equivalent weights on the cost types, so one sort per score solves it. The test compares with brute force on random instances. | stdout |
+| `test_clique_reduction.py` | Brute-force check, on small random graphs, of the reduction from Clique that shows the best deterministic classifier under separable costs is hard to find once a protected group contains several cost types. | stdout |
 | `get_law_school.py`, `law_school_exact.py` | Case study, law school admissions: cutoffs on admission indices that mix the LSAT and the GPA, budgets taken from the published score gains of repeat test takers (by race and by gender), protected groups from five race groups up to all seventeen race, gender and race-by-gender groups. Exact optimal lottery and single rule, the non-strategic rule, the uniform correction, and the minimax algorithm on the overlapping family. A second scenario scales the budgets by family income (stress test). | `results/case_studies/law_school_{retake,access}.jsonl.gz` (40 splits) |
 | `get_credit_scores.py`, `credit_scores_exact.py` | Case study, credit scores: population tables of a credit score by race (174,047 individuals), cutoff rules, groups that differ in how far they can raise the score. Exact comparison for the error objective and for protected groups defined with the outcome (false negative and false positive rates by race). | `results/case_studies/credit_scores.jsonl` |
-| `summarize_case_studies.py` | Table rows and every number quoted for the two case studies. | stdout |
+| `summarize_case_studies.py` | Table rows and every number quoted for the two case studies; with a second argument, the figure of the case studies (loss of the non-strategic rule and of the uniform correction relative to the optimal lottery as budgets grow). | stdout, figure PNG |
 | `budget_scale.py` | Standard deviation of the unit-norm logistic score on the four datasets of the main experiments, to express their budgets in standard deviations of the score. | stdout |
 
 Settings: Robust PRC with shift grid step 0.1 on [0, max_g tau_g], test_size 0.3, eta_t = t^(-1/2).
@@ -67,7 +68,8 @@ python analysis/law_school_exact.py OUT/law_school_retake.jsonl 40 retake
 python analysis/law_school_exact.py OUT/law_school_access.jsonl 40 access
 python analysis/get_credit_scores.py
 python analysis/credit_scores_exact.py OUT/credit_scores.jsonl
-python analysis/summarize_case_studies.py OUT
+python analysis/summarize_case_studies.py OUT FIGDIR/CaseStudies_Loss.png
+python analysis/test_clique_reduction.py
 python analysis/budget_scale.py
 ```
 

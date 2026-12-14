@@ -5,9 +5,10 @@ Reads the output of credit_scores_exact.py and law_school_exact.py:
   RESULTS/credit_scores.jsonl
   RESULTS/law_school_retake.jsonl[.gz]     budgets from the published gains of repeat test takers
   RESULTS/law_school_access.jsonl[.gz]     the same budgets scaled by family income bracket (stress scenario)
-and prints the LaTeX rows of both tables and every number quoted in the text.
+and prints the LaTeX rows of both tables and every number quoted in the text. With a second argument it
+also draws the figure of the case studies (losses relative to the optimal lottery as the budgets grow).
 
-Usage: python analysis/summarize_case_studies.py [RESULTS=analysis/results/case_studies]
+Usage: python analysis/summarize_case_studies.py [RESULTS=analysis/results/case_studies] [FIGURE.png]
 """
 import sys, os, json, gzip, collections
 import numpy as np
@@ -125,6 +126,11 @@ def law(path, label, table):
                            % (split, ms(col(m, fam, 'naive_rand_' + split, wprot) - o), ms(col(m, fam, 'nonstrategic_rand_' + split, wprot) - o),
                               ms(col(m, fam, 'opt_det_' + split, wprot) - o)))
             print('  %-5s m=%.1f | %s' % (fam, m, ' | '.join(out)))
+    print('\nuniform correction minus non-strategic rule, worst protected-group error, points, mean (s.e.)')
+    for fam in ('race', 'all'):
+        print('  %-5s' % fam, '; '.join('m=%g: train %s, test %s' % (m, ms(col(m, fam, 'naive_rand_train', wprot) - col(m, fam, 'nonstrategic_rand_train', wprot)),
+                                                             ms(col(m, fam, 'naive_rand_test', wprot) - col(m, fam, 'nonstrategic_rand_test', wprot)))
+                                    for m in (1.0, 2.0, 3.0, 4.0)))
     print('\noptimal lottery, levels: worst protected error and overall error')
     for fam in ('race', 'all'):
         for m in (0.0, 1.0, 4.0):
@@ -156,6 +162,67 @@ def law(path, label, table):
     print('  family race, m=1: binding group', dict(c), '; support max', max(r['opt_rand_support'] for r in rs))
 
 
+# ---------------------------------------------------------------- figure
+def figure(res, fig_path):
+    """Worst-group error above the optimal lottery, for the non-strategic rule and the uniform correction."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    INK, MUTED, GRID = '#191919', '#666666', '#e6e6e6'
+    SERIES = [('nonstrategic_rand', 'Non-strategic rule', '#257de0', 'o'), ('naive_rand', 'Uniform correction', '#f47230', 's')]
+    plt.rcParams.update({'font.size': 8, 'axes.edgecolor': MUTED, 'axes.labelcolor': INK, 'text.color': INK,
+                         'xtick.color': MUTED, 'ytick.color': MUTED, 'axes.linewidth': 0.6})
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.55))
+
+    law_recs = read(os.path.join(res, 'law_school_retake.jsonl'))
+    by = collections.defaultdict(dict)
+    for r in law_recs:
+        if r['family'] == 'race':
+            by[r['mult']][r['seed']] = r
+    mults = sorted(by)
+    seeds = sorted(by[mults[0]])
+    worst = lambda r, key: np.array(r[key])[r['protected']].max()
+    handles = []
+    for ax, split, title in ((axes[0], 'train', 'Law school, training samples'), (axes[1], 'test', 'Law school, held-out data')):
+        for key, lab, colr, mk in SERIES:
+            d = 100 * np.array([[worst(by[m][s], '%s_%s' % (key, split)) - worst(by[m][s], 'opt_rand_' + split) for s in seeds]
+                                for m in mults])
+            mu, half = d.mean(1), 1.96 * d.std(1, ddof=1) / np.sqrt(d.shape[1])
+            ax.fill_between(mults, mu - half, mu + half, color=colr, alpha=0.12, lw=0, zorder=1)
+            ln, = ax.plot(mults, mu, color=colr, lw=2, marker=mk, ms=5.5, mec='white', mew=1.0, zorder=3, label=lab,
+                          solid_capstyle='round', solid_joinstyle='round')
+            if ax is axes[0]:
+                handles.append(ln)
+        ax.axvline(1.0, color=MUTED, lw=0.8, ls=(0, (2, 2)), zorder=2)
+        ax.set_title(title, fontsize=8, color=INK)
+        ax.set_xlabel('Budget multiplier $m$')
+        ax.set_xticks([0, 1, 2, 3, 4]); ax.set_ylim(-1.0, 3.5)
+    axes[0].set_ylabel('Worst-group error above the\noptimal lottery (points)')
+    axes[0].annotate('documented\nretake gain', xy=(1.0, 3.05), xytext=(1.12, 3.05), fontsize=6.5, color=MUTED, va='center')
+
+    cr = read(os.path.join(res, 'credit_scores.jsonl'))
+    prof = [1, 0.5, 0.5, 1]
+    rows = sorted([r for r in cr if r['profile'] == prof and r['family'] == 'rates' and r['tau'] <= 10], key=lambda r: r['tau'])
+    taus = [r['tau'] for r in rows]
+    for key, lab, colr, mk in SERIES:
+        v = [100 * (worst(r, key) - r['opt_rand_value']) for r in rows]
+        axes[2].plot(taus, v, color=colr, lw=2, marker=mk, ms=5.5, mec='white', mew=1.0, zorder=3,
+                     solid_capstyle='round', solid_joinstyle='round')
+    axes[2].set_title('Credit scores, error rates by outcome', fontsize=8, color=INK)
+    axes[2].set_xlabel('Budget scale $\\tau$ (score points)')
+    axes[2].set_xticks([0, 2, 4, 6, 8, 10]); axes[2].set_ylim(-1.0, 14.5)
+    for ax in axes:
+        ax.axhline(0.0, color=INK, lw=0.8, zorder=2)
+        ax.grid(True, color=GRID, lw=0.6); ax.set_axisbelow(True)
+        for sp in ('top', 'right'):
+            ax.spines[sp].set_visible(False)
+    fig.legend(handles=handles, loc='upper center', ncol=2, frameon=False, fontsize=7.5, bbox_to_anchor=(0.5, 1.02),
+               handlelength=2.4, columnspacing=1.6)
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    fig.savefig(fig_path, dpi=300)
+    print('wrote', fig_path)
+
+
 if __name__ == '__main__':
     res = sys.argv[1] if len(sys.argv) > 1 else os.path.join('analysis', 'results', 'case_studies')
     credit(os.path.join(res, 'credit_scores.jsonl'))
@@ -163,3 +230,5 @@ if __name__ == '__main__':
     law_data()
     law(os.path.join(res, 'law_school_retake.jsonl'), 'retake', table=True)
     law(os.path.join(res, 'law_school_access.jsonl'), 'access', table=False)
+    if len(sys.argv) > 2:
+        figure(res, sys.argv[2])
