@@ -17,6 +17,31 @@ import warnings
 from src.plotting import pairwise_distance_distribution
 
 
+# How the Robust PRC heuristic chooses its shift: 'weighted' (default) minimizes the round's weighted
+# training error, as the WERM oracle in the paper does; 'maxgroup' is the original rule (minimize the max
+# group error regardless of the weights). Override with the SHIFT_CRITERION environment variable.
+SHIFT_CRITERION = os.environ.get('SHIFT_CRITERION', 'weighted')
+# Diversified (capped-weight) regulator, after Balcan, Blum & Chen (AAMAS 2018).
+# GROUP_CAP_ALPHA = alpha in (0, 1]: group weights are restricted to w_g <= p_g / alpha (p_g = group share),
+# so the game's value is the CVaR_alpha of the population error over group-level reweightings:
+# alpha = 1 gives overall error, alpha <= min_g p_g gives minimax. None/unset = uncapped (original algorithm).
+GROUP_CAP_ALPHA = float(os.environ['GROUP_CAP_ALPHA']) if os.environ.get('GROUP_CAP_ALPHA') else None
+
+
+def project_capped_simplex(w, caps):
+    """KL projection of a positive vector onto {w : sum w = 1, 0 <= w <= caps} (requires sum(caps) >= 1)."""
+    w = np.asarray(w, dtype=float); caps = np.asarray(caps, dtype=float)
+    fixed = np.zeros(len(w), dtype=bool)
+    for _ in range(len(w) + 1):
+        free_mass = 1.0 - caps[fixed].sum()
+        out = np.where(fixed, caps, w * free_mass / max(w[~fixed].sum(), 1e-300))
+        over = (out > caps) & ~fixed
+        if not over.any():
+            return out
+        fixed |= over
+    return np.minimum(out, caps)
+
+
 def do_learning(X, y, numsteps, grouplabels, a=1, b=0.5, equal_error=False, scale_eta_by_label_range=True,
                 gamma=0.0, relaxed=False, rescale_features=True,
                 model_type='LinearRegression', error_type='Total',
@@ -371,6 +396,11 @@ def do_learning(X, y, numsteps, grouplabels, a=1, b=0.5, equal_error=False, scal
                     
                     curr_max_err = np.max(temp_grouperrs)
                     curr_total_err = np.sum(temp_grouperrs)
+                    if SHIFT_CRITERION == 'weighted':
+                        # WERM: pick the shift minimizing the error weighted by this round's sample weights
+                        # (group weights from Algorithm 1, or n_g/n + lambda_g from Algorithm 2), so the
+                        # oracle responds to the dual player. Ties broken by max group error.
+                        curr_max_err, curr_total_err = np.dot(avg_sampleweights, temp_errors[t]), curr_max_err
                     if curr_max_err < best_max_err:
                         best_total_err = curr_total_err
                         best_max_err = curr_max_err
@@ -447,6 +477,8 @@ def do_learning(X, y, numsteps, grouplabels, a=1, b=0.5, equal_error=False, scal
                 else:  # Exponential Weights, Minmax algorithm
                     groupweights[i][t] = np.multiply(groupweights[i][t - 1], np.exp(eta * (grouperrs[i][t])))
                     groupweights[i][t] = groupweights[i][t] / np.sum(groupweights[i][t])  # normalize
+                    if GROUP_CAP_ALPHA is not None:  # diversified regulator: project onto capped simplex
+                        groupweights[i][t] = project_capped_simplex(groupweights[i][t], p[i] / GROUP_CAP_ALPHA)
 
             # Translate groups weights to sample weights for Learner
             for g in range(0, numgroups[i]):
@@ -686,6 +718,10 @@ def compute_model_errors(modelhat, X, y, t, errors, error_type, penalty='none', 
         stratX[move] = X[move] - manipulation[move]         
         
         yhat = modelhat.predict(stratX).ravel() 
+        # Movers are projected exactly onto the boundary, where floating-point rounding can leave
+        # the score at about -1e-18 and wrongly reject them. By construction they are accepted.
+        yhat = np.asarray(yhat, dtype=float)
+        yhat[move] = 1
     else:
         yhat = modelhat.predict(X).ravel()  # Compute predictions for the newly trained model
 
