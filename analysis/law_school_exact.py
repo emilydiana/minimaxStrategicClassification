@@ -23,20 +23,26 @@ seventeen groups, on the training and on the test split.
 Baselines in the same class: the non-strategic optimum for the family, deployed as it is, and the same
 rule(s) with every cutoff raised by the average budget (the uniform correction).
 
+For the family of all seventeen groups we also run the minimax algorithm itself (exponential weights
+over the seventeen overlapping groups, exact oracle called at the equivalent weights on the ten cells)
+and record how close it gets to the linear-programming optimum.
+
 Usage: python analysis/law_school_exact.py OUT.jsonl [n_seeds=8] [scenario=retake]
 Run from the repository root. Appends to OUT.jsonl; delete the file before a rerun.
 """
-import sys, os, json
+import sys, os, json, time
 import numpy as np
 import pandas as pd
 sys.path.insert(0, os.getcwd())
 from scipy.optimize import linprog
-from analysis.typed_groups import effective_reach, candidates, on_grid, GroupErrors
+from analysis.typed_groups import effective_reach, candidates, on_grid, GroupErrors, type_weights
 
 RACES = ['asian', 'black', 'hisp', 'other', 'white']
 GENDERS = ['female', 'male']
 WEIGHTS = [0.0, 0.2, 0.4, 0.5, 0.6, 0.8, 1.0]          # weight of the LSAT in the admission index
 MULTIPLIERS = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0]
+DYNAMICS_MULTIPLIERS = [1.0, 4.0]                       # run the minimax algorithm itself at these multipliers
+DYNAMICS_ROUNDS = [1000, 10000]
 
 # Mean score gain from the first to the second LSAT attempt, in points on the 120-180 scale, as reported
 # by the Law School Admission Council (Technical Report 14-01, testing years 2006-07 to 2012-13).
@@ -89,6 +95,24 @@ def solve_lottery(E):
                   bounds=[(0, None)] * N + [(None, None)], method='highs-ds')
     q = np.clip(res.x[:N], 0, None); q[q < 1e-10] = 0; q /= q.sum()
     return float(res.fun), q, (-res.ineqlin.marginals).tolist()
+
+
+def minimax_dynamics(E_types, member_of_type, type_sizes, T):
+    """The minimax algorithm for overlapping protected groups: the regulator keeps exponential weights on
+    the J groups, the learner best responds with the rule that minimizes the type-weighted error at the
+    equivalent weights on types. Returns the group errors (length J) of the uniform lottery over the T
+    rules played."""
+    M = member_of_type * (type_sizes[:, None] / (member_of_type.T @ type_sizes)[None, :])   # C x J
+    J = M.shape[1]
+    eta = np.sqrt(8 * np.log(J) / T)
+    lam = np.full(J, 1.0 / J); total = np.zeros(J)
+    for _ in range(T):
+        w = type_weights(lam, member_of_type, type_sizes)
+        j = int(np.argmin(E_types @ w))                     # exact oracle
+        loss = E_types[j] @ M                               # errors of the J protected groups under rule j
+        total += loss
+        lam = lam * np.exp(eta * loss); lam /= lam.sum()
+    return total / T
 
 
 def dedupe(E, cols):
@@ -147,12 +171,14 @@ def main(out, nseeds, scenario):
             tbar = float(tau[tr].mean())
             for fam, cols in FAMILIES.items():
                 keep = dedupe(Etr, cols)
+                t0 = time.time()
                 v, q, lam = solve_lottery(Etr[keep][:, cols])
+                lp_seconds = time.time() - t0
                 sup = keep[q > 0]; qs = q[q > 0]
                 jd = keep[int(np.argmin(Etr[keep][:, cols].max(1)))]
                 rec = dict(scenario=scenario, seed=seed, mult=mult, family=fam, groups=names, protected=cols,
                            n_train=int(tr.sum()), n_test=int(te.sum()), n_rules=int(len(ks)), n_distinct=int(len(keep)),
-                           tbar=tbar, tau_cells=(mult * base).tolist(),
+                           tbar=tbar, tau_cells=(mult * base).tolist(), lp_seconds=lp_seconds,
                            v0_rand=nonstrat[fam]['v_rand'], v0_det=nonstrat[fam]['v_det'],
                            opt_rand_value=v, opt_rand_support=int(len(sup)), opt_rand_lambda=lam,
                            opt_rand_rules=[[float(a[ks[j]]), float(ths[j]), float(p)] for j, p in zip(sup, qs)],
@@ -166,6 +192,15 @@ def main(out, nseeds, scenario):
                         rec['%s_%s_train' % (bname, tag)] = (qq @ ge_tr.error_matrix(R[tr], kk, th)).tolist()
                         rec['%s_%s_test' % (bname, tag)] = (qq @ ge_te.error_matrix(R[te], kk, th)).tolist()
                     rec['nonstrategic_%s_rules' % tag] = [[float(a[k]), float(t), float(p)] for k, t, p in zip(kk, tt, qq)]
+                if fam == 'all' and mult in DYNAMICS_MULTIPLIERS:
+                    cells = FAMILIES['cells']
+                    mot = np.array([[bool(member[cell == c][0, j]) for j in cols] for c in range(len(cells))])
+                    sizes = np.array([float((cell[tr] == c).sum()) for c in range(len(cells))])
+                    for T in DYNAMICS_ROUNDS:
+                        t0 = time.time()
+                        errs = minimax_dynamics(Etr[keep][:, cells], mot, sizes, T)
+                        rec['dynamics_T%d_value' % T] = float(errs.max())
+                        rec['dynamics_T%d_seconds' % T] = time.time() - t0
                 with open(out, 'a') as f:
                     f.write(json.dumps(rec) + '\n')
         print('seed %d done' % seed, flush=True)
