@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs every job of analysis/full_rerun.py (8 splits, T=3000). Usage, from the repository root:
 #   bash analysis/run_full_rerun.sh OUTDIR [WORKERS] [STAGES]
-# STAGES is any of "base ours pareto capped" (default: the first three, in that order). Jobs that already
+# STAGES is any of "base ours pareto tradeoff capped" (default: the first three, in that order). Jobs that already
 # finished are skipped and interrupted jobs resume, so the script can simply be started again.
 OUT=${1:?output directory}; WORKERS=${2:-4}; STAGES=${3:-"base ours pareto"}
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -25,6 +25,12 @@ for st in $STAGES; do
         echo "pareto_ours COMPAS 0.25,1,1,0.25 0.5 $s" >> "$JOBS"
         echo "pareto_ours Communities 1,1,1,1 1 $s" >> "$JOBS"
         echo "pareto_ours COMPAS 0.25,1,1,0.25 3 $s" >> "$JOBS"
+      done ;;
+    tradeoff) for s in $SEEDS; do   # constrained runs on the bounds that bind (accuracy versus fairness), tau = 3
+        echo "tradeoff COMPAS 1,0.5,0.5,1 3 $s" >> "$JOBS"
+        echo "tradeoff Credit 1,0.5,0,0 3 $s" >> "$JOBS"
+        echo "tradeoff Credit 0.25,0.5,1,1 3 $s" >> "$JOBS"
+        echo "tradeoff Heart 1,0.5 3 $s" >> "$JOBS"
       done ;;
     capped) for s in $SEEDS; do   # capped regulator with the heuristic oracle: sweep over alpha at tau = 3
         for f in 1,0.5,0,0 1,1,0,0 0.25,0.5,1,1 1,1,1,1; do echo "capped Credit $f 3 $s" >> "$JOBS"; done

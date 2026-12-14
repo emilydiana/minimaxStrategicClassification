@@ -21,6 +21,14 @@ classifiers and scores them. Three job kinds:
       Constrained (relaxed) runs: an unconstrained run gives the minimax value gamma_hat, then 20 equally
       spaced bounds gamma in [gamma_hat, 0.5].
 
+  tradeoff DATASET f1,f2,.. TAU SEEDIDX OUTDIR [T]
+      Constrained runs on the range of bounds that can bind. The grid of pareto_base and pareto_ours runs up
+      to 0.5, but every bound above the largest group error of the unconstrained solution leaves the dual
+      variables at zero and returns that same solution. Here the N_BOUNDS bounds are equally spaced between
+      the minimax value and the largest group error of the unconstrained solution, for the strategic-aware
+      learner and for the two baselines (whose bounds refer to the errors they believe in, without
+      manipulation).
+
   capped DATASET f1,f2,.. TAU SEEDIDX OUTDIR [T]
       The capped (diversified) regulator: group weights are restricted to share_g / alpha. For every alpha
       in CAP_ALPHAS, the strategic-aware learner and the two baselines trained with the same cap.
@@ -60,6 +68,7 @@ PARETO = {  # budget profile and budget level of each accuracy-versus-fairness e
     'Heart': [('0.5,1', 0.5)],
 }
 N_GAMMAS = 20
+N_BOUNDS = 10     # bounds of the tradeoff job, between the minimax value and the unconstrained solution
 CAP_ALPHAS = [0.1, 0.15, 0.2, 0.3, 0.5, 1.0]
 SEED0 = 4235255
 
@@ -282,6 +291,54 @@ def job_pareto_ours(name, fkey, tau, seedidx, outdir, steps):
                      tr_pop=rep['tr_pop'], te_group_err=rep['te_group'].tolist(), secs=rep['secs']))
 
 
+def job_tradeoff(name, fkey, tau, seedidx, outdir, steps):
+    d = Data(name); seed = SEED0 + seedidx; fracs = parse(fkey)
+    out = Out(outdir, 'tradeoff', f'{name}_{fkey}_{tau}_{seedidx}')
+    have = {}
+    if os.path.exists(out.path):
+        for line in open(out.path):
+            try:
+                r = json.loads(line); have[(r['learner'], r['bound_idx'])] = r
+            except Exception:
+                pass
+    Xtr, Xte, ytr, yte, gtr, gte, ttr, tte = d.split(fracs, tau, seed)
+    tau_mean = float(np.mean(d.tau_vector(fracs, tau)))
+    common = dict(kind='tradeoff', dataset=name, fracs_key=fkey, tau=tau, seed=seed, T=steps, n_bounds=N_BOUNDS)
+    # 'ours' is trained against the budgets; 'base' is trained without manipulation and gives both baselines
+    for trained, args, learners in (('ours', (fracs, tau, True), (('ours', 0.0),)),
+                                    ('base', (np.ones(d.G), 0.0, False), (('nonstrategic', 0.0), ('naive', tau_mean)))):
+        lo = hi = None
+        for idx in [-1, N_BOUNDS] + list(range(N_BOUNDS)):
+            if all((learner, idx) in have for learner, _ in learners):
+                r = have[(learners[0][0], idx)]
+                lo = r['believed_max'] if idx == -1 else lo
+                hi = r['believed_max'] if idx == N_BOUNDS else hi
+                continue
+            if idx == -1:                       # the minimax solution (no bound)
+                bound = None
+                W, b, rep = train(d, steps, seed, args[0], args[1], strategic=args[2])
+                lo = float(rep['tr_group'].max())
+            elif idx == N_BOUNDS:               # the unconstrained solution: a bound that cannot bind
+                bound = 1.0
+                W, b, rep = train(d, steps, seed, args[0], args[1], strategic=args[2], gamma=bound, relaxed=True)
+                hi = float(rep['tr_group'].max())
+            else:
+                if hi <= lo + 1e-9:             # the unconstrained solution already attains the minimax value found
+                    continue
+                bound = float(lo + (hi - lo) * idx / N_BOUNDS)
+                W, b, rep = train(d, steps, seed, args[0], args[1], strategic=args[2], gamma=bound, relaxed=True)
+            for learner, shift in learners:
+                if (learner, idx) in have:
+                    continue
+                Etr, Mtr = score(W, b, Xtr, ytr, gtr, ttr, d.G, shift); Ete, Mte = score(W, b, Xte, yte, gte, tte, d.G, shift)
+                tr, _, _ = summarize(Etr, Mtr, ytr, gtr, d.G); te, _, _ = summarize(Ete, Mte, yte, gte, d.G)
+                out.add(dict(common, trained=trained, learner=learner, bound_idx=idx, bound=bound, rounds=rep['rounds'],
+                             believed_max=float(rep['tr_group'].max()), believed_pop=rep['tr_pop'],
+                             tr_group_err=tr['group_err'], tr_pop=tr['pop_err'], tr_max=max(tr['group_err']),
+                             te_group_err=te['group_err'], te_pop=te['pop_err'], te_max=max(te['group_err']),
+                             secs=rep['secs']))
+
+
 def job_capped(name, fkey, tau, seedidx, outdir, steps):
     d = Data(name); seed = SEED0 + seedidx; fracs = parse(fkey)
     out = Out(outdir, 'capped', f'{name}_{fkey}_{tau}_{seedidx}')
@@ -318,6 +375,9 @@ if __name__ == '__main__':
     elif kind == 'pareto_ours':
         job_pareto_ours(sys.argv[2], sys.argv[3], float(sys.argv[4]), int(sys.argv[5]), sys.argv[6],
                         int(sys.argv[7]) if len(sys.argv) > 7 else 3000)
+    elif kind == 'tradeoff':
+        job_tradeoff(sys.argv[2], sys.argv[3], float(sys.argv[4]), int(sys.argv[5]), sys.argv[6],
+                     int(sys.argv[7]) if len(sys.argv) > 7 else 3000)
     elif kind == 'capped':
         job_capped(sys.argv[2], sys.argv[3], float(sys.argv[4]), int(sys.argv[5]), sys.argv[6],
                    int(sys.argv[7]) if len(sys.argv) > 7 else 3000)
